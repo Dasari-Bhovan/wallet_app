@@ -4,6 +4,8 @@ A small FastAPI wallet backed by SQLite. Account balances and request amounts ar
 
 ## Run
 
+Requires Python 3.9 or newer.
+
 ```sh
 pip install -r requirements.txt && uvicorn app:app
 ```
