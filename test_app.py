@@ -26,7 +26,6 @@ def test_create_deposit_and_read_balance(client):
     response = client.post(f"/accounts/{account_id}/deposit", json={"amount": 250})
     assert response.status_code == 200
     assert response.json()["balance"] == 250
-    assert response.json()["balance"] == 250
 
 
 def test_transfer_moves_funds(client):
@@ -117,8 +116,9 @@ def test_balance_overflow_is_rejected(client, tmp_path):
     assert client.get(f"/accounts/{account_id}/balance").json()["balance"] == 2**63 - 1
 
 
-def test_locked_database_returns_503(client, tmp_path):
+def test_locked_database_returns_503(client, tmp_path, monkeypatch):
     account_id = create_account(client)
+    monkeypatch.setenv("WALLET_DB_TIMEOUT", "0.1")
     lock = sqlite3.connect(tmp_path / "wallet.sqlite")
     lock.execute("BEGIN EXCLUSIVE")
     try:

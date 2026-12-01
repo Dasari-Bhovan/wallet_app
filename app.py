@@ -47,7 +47,9 @@ class Transfer(Amount):
 
 def connect() -> sqlite3.Connection:
     db = sqlite3.connect(
-        os.environ.get("WALLET_DB", "wallet.db"), timeout=0.1, check_same_thread=False
+        os.environ.get("WALLET_DB", "wallet.db"),
+        timeout=float(os.environ.get("WALLET_DB_TIMEOUT", "5")),
+        check_same_thread=False,
     )
     db.row_factory = sqlite3.Row
     return db
