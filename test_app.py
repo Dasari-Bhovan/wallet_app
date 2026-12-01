@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -6,8 +8,10 @@ import app as wallet
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("WALLET_DB", str(tmp_path / "wallet.sqlite"))
-    return TestClient(wallet.app)
+    db_path = tmp_path / "wallet.sqlite"
+    monkeypatch.setenv("WALLET_DB", str(db_path))
+    with TestClient(wallet.app) as test_client:
+        yield test_client
 
 
 def create_account(client):
@@ -22,6 +26,7 @@ def test_create_deposit_and_read_balance(client):
     response = client.post(f"/accounts/{account_id}/deposit", json={"amount": 250})
     assert response.status_code == 200
     assert response.json()["balance"] == 250
+    assert response.json()["balance"] == 250
 
 
 def test_transfer_moves_funds(client):
@@ -34,6 +39,12 @@ def test_transfer_moves_funds(client):
     )
 
     assert response.status_code == 200
+    assert response.json() == {
+        "from_account_id": source,
+        "from_balance": 275,
+        "to_account_id": destination,
+        "to_balance": 125,
+    }
     assert client.get(f"/accounts/{source}/balance").json()["balance"] == 275
     assert client.get(f"/accounts/{destination}/balance").json()["balance"] == 125
 
@@ -49,7 +60,7 @@ def test_insufficient_funds_does_not_change_balances(client):
     assert client.get(f"/accounts/{destination}/balance").json()["balance"] == 0
 
 
-@pytest.mark.parametrize("amount", [0, -1, 1.5, 2.0])
+@pytest.mark.parametrize("amount", [0, -1, 1.5, 2.0, 10**12 + 1])
 def test_amount_must_be_a_positive_integer(client, amount):
     account_id = create_account(client)
     assert client.post(f"/accounts/{account_id}/deposit", json={"amount": amount}).status_code == 422
@@ -93,3 +104,27 @@ def test_simultaneous_transfers_cannot_overspend(client):
     balances = [client.get(f"/accounts/{account_id}/balance").json()["balance"] for account_id in (source, first, second)]
     assert balances[0] == 20
     assert sum(balances) == 100
+
+
+def test_balance_overflow_is_rejected(client, tmp_path):
+    account_id = create_account(client)
+    with sqlite3.connect(tmp_path / "wallet.sqlite") as db:
+        db.execute("UPDATE accounts SET balance = ? WHERE id = ?", (2**63 - 1, account_id))
+
+    response = client.post(f"/accounts/{account_id}/deposit", json={"amount": 10})
+
+    assert response.status_code == 422
+    assert client.get(f"/accounts/{account_id}/balance").json()["balance"] == 2**63 - 1
+
+
+def test_locked_database_returns_503(client, tmp_path):
+    account_id = create_account(client)
+    lock = sqlite3.connect(tmp_path / "wallet.sqlite")
+    lock.execute("BEGIN EXCLUSIVE")
+    try:
+        response = client.post(f"/accounts/{account_id}/deposit", json={"amount": 1})
+    finally:
+        lock.rollback()
+        lock.close()
+
+    assert response.status_code == 503
